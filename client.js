@@ -332,8 +332,93 @@ window.__ModuleLoader__.load({
      */
     function locateInConversation(locate) {
       const callId = locate && typeof locate.callId === 'string' ? locate.callId : '';
-      const needle = String((locate && locate.text) || '').trim().slice(0, 120);
+      const rawNeedle = String((locate && locate.text) || '').replace(/…/g, '').trim();
+      const needle = rawNeedle.slice(0, 120);
+      const keyword = locate && typeof locate.keyword === 'string' ? locate.keyword.trim() : '';
+      const turn = locate && Number.isInteger(locate.turn) ? locate.turn : null;
       if (!callId && !needle) return;
+      const squeeze = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+      // 匹配词多级回退：完整片段 → 前 40 字 → 搜索词本身。
+      // 日志里存的是 markdown 原文，DOM 里是渲染后的文本（粗体记号、空白折叠都可能不同），
+      // 所以比较时两边都折叠空白，再逐级放宽。
+      const candidates = [];
+      for (const value of [needle, rawNeedle.slice(0, 40), keyword]) {
+        const next = squeeze(value);
+        if (next !== '' && !candidates.includes(next)) candidates.push(next);
+      }
+      const matches = (text) => {
+        const plain = squeeze(text);
+        return candidates.some((candidate) => plain.includes(candidate));
+      };
+      /** 块级匹配：按消息节点整体比较，容忍消息内部被拆成多个文本节点。 */
+      const findBlock = (root) => {
+        const scopes = [];
+        if (turn !== null) {
+          try {
+            scopes.push(...root.querySelectorAll(`[data-chat-turn="${turn}"]`));
+          } catch {
+            /* 属性选择器异常时退回全文匹配。 */
+          }
+        }
+        scopes.push(root);
+        for (const scope of scopes) {
+          let best = null;
+          let bestLength = Infinity;
+          for (const el of scope.querySelectorAll('[data-chat-node-key]')) {
+            if (isSkipped(el) || !matches(el.textContent)) continue;
+            const length = (el.textContent || '').length;
+            if (length < bestLength) {
+              best = el;
+              bestLength = length;
+            }
+          }
+          if (best !== null) return best;
+        }
+        return null;
+      };
+      /**
+       * 在命中的消息块里定位命中词并临时高亮，然后平滑滚到命中词正中间。
+       * 命中词跨文本节点（富文本分段）包不住时返回 false，由调用方退回整块滚动。
+       */
+      const highlight = (el) => {
+        const word = [keyword, needle, rawNeedle.slice(0, 40)].find(
+          (value) => value !== '' && (el.textContent || '').includes(value),
+        );
+        if (!word) return false;
+        const index = (el.textContent || '').indexOf(word);
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let offset = 0;
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const length = (node.nodeValue || '').length;
+          if (index >= offset && index + word.length <= offset + length) {
+            const range = document.createRange();
+            range.setStart(node, index - offset);
+            range.setEnd(node, index - offset + word.length);
+            const mark = document.createElement('mark');
+            mark.style.cssText = 'background:rgba(240,160,32,.35);color:inherit;border-radius:2px';
+            try {
+              range.surroundContents(mark);
+            } catch {
+              return false;
+            }
+            mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            setTimeout(() => {
+              try {
+                const parent = mark.parentNode;
+                if (parent !== null) {
+                  parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+                  parent.normalize();
+                }
+              } catch {
+                /* 节点已被宿主重渲染移除。 */
+              }
+            }, 4000);
+            return true;
+          }
+          offset += length;
+        }
+        return false;
+      };
       const reveal = (el) => {
         try {
           // 收起的分组用 hidden="until-found" 占位：派发 beforematch 让宿主展开，
@@ -346,7 +431,10 @@ window.__ModuleLoader__.load({
           for (let index = collapsed.length - 1; index >= 0; index -= 1) {
             collapsed[index].dispatchEvent(new Event('beforematch'));
           }
-          const scroll = () => el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          const scroll = () => {
+            if (highlight(el)) return;
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          };
           if (collapsed.length > 0) requestAnimationFrame(scroll);
           else scroll();
           const previous = el.style.outline;
@@ -372,20 +460,15 @@ window.__ModuleLoader__.load({
           return null;
         }
       };
-      const find = (root) => {
+      const findText = (root) => {
+        // 最后兜底：单个文本节点里就含命中片段（消息块没有 data-chat-node-key 的视图）。
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-          if (!(node.nodeValue || '').includes(needle)) continue;
+          if (!matches(node.nodeValue || '')) continue;
           const parent = node.parentElement;
           if (!isSkipped(parent)) return parent;
         }
-        // 跨节点渲染（富文本分段）时退到最内层叶子块。
-        let fallback = null;
-        for (const el of root.querySelectorAll('div, p, li, pre, code, span')) {
-          if (el.children.length > 0 || isSkipped(el)) continue;
-          if ((el.textContent || '').includes(needle)) fallback = el;
-        }
-        return fallback;
+        return null;
       };
       let attempts = 0;
       let loads = 0;
@@ -393,8 +476,8 @@ window.__ModuleLoader__.load({
         attempts += 1;
         const content = document.querySelector('[data-conversation-content]');
         if (content) {
-          // 先按 callId 精确命中宿主渲染的工具卡片，再退回文本匹配。
-          const hit = findByCallId(content) || (needle ? find(content) : null);
+          // 先按 callId 精确命中宿主渲染的工具卡片，再按消息块匹配，最后退回单文本节点。
+          const hit = findByCallId(content) || findBlock(content) || findText(content);
           if (hit) {
             reveal(hit);
             return;
@@ -412,7 +495,6 @@ window.__ModuleLoader__.load({
       };
       setTimeout(tick, 150);
     }
-
     function WorkboardPanel(props) {
       const t = useBoundT(props.t);
       // 条目跳回会话：uiWorkspace.openSession 是宿主的同步导航接口。
@@ -612,10 +694,14 @@ window.__ModuleLoader__.load({
                   'ul',
                   { className: 'wb-list' },
                   result.items.map((item, index) => {
-                    const locateText = String(item.snippet || '').replace(/^…/, '').slice(0, 60);
+                    // 片段两端可能带省略号，去掉后才是会话里真实存在的文本。
+                    const snippetText = String(item.snippet || '').replace(/…/g, '').trim();
                     return h(
                       'li',
-                      { key: `${item.sessionId}-${item.at || index}-${index}`, ...linkProps(item.sessionId, { text: locateText }) },
+                      {
+                        key: `${item.sessionId}-${item.at || index}-${index}`,
+                        ...linkProps(item.sessionId, { text: snippetText, turn: item.turn, keyword: result.query }),
+                      },
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' },
                           h('strong', null, item.title || item.sessionId),
