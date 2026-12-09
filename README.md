@@ -18,6 +18,23 @@ curl -s -H 'Host: 127.0.0.1:53240' http://127.0.0.1:53240/api/dsh-workboard/over
 
 **回滚**：删掉 `~/.dsh/profiles/desktop/package.json` 里 `dsh.profile.bundles` 的 `@local/dsh-workboard` 一项，再重启。
 
+## 从 GitHub 安装
+
+```bash
+git clone https://github.com/colin4k/dsh-workboard.git
+cd dsh-workboard
+# 以本地路径注册进 DSH profile（等价于 npm install 一份本地包）
+# 然后把 @local/dsh-workboard 加进 ~/.dsh/profiles/<profile>/package.json 的 dsh.profile.bundles
+```
+
+或者直接：
+
+```bash
+DSH_HOME=~/.dsh chmod +x scripts/install.sh 2>/dev/null || true
+```
+
+（安装脚本按需添加；当前手工步骤见下。）
+
 ## 安装
 
 ```bash

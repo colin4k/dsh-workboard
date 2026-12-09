@@ -32,5 +32,18 @@
         "@deepseek-ai/dsh-client-ui-slots"
       ]
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/colin4k/dsh-workboard.git"
+  },
+  "homepage": "https://github.com/colin4k/dsh-workboard#readme",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "dashboard",
+    "workboard",
+    "session"
+  ]
 }
