@@ -22,18 +22,11 @@ curl -s -H 'Host: 127.0.0.1:53240' http://127.0.0.1:53240/api/dsh-workboard/over
 
 ```bash
 git clone https://github.com/colin4k/dsh-workboard.git
-cd dsh-workboard
-# 以本地路径注册进 DSH profile（等价于 npm install 一份本地包）
-# 然后把 @local/dsh-workboard 加进 ~/.dsh/profiles/<profile>/package.json 的 dsh.profile.bundles
 ```
 
-或者直接：
-
-```bash
-DSH_HOME=~/.dsh chmod +x scripts/install.sh 2>/dev/null || true
-```
-
-（安装脚本按需添加；当前手工步骤见下。）
+1. 把克隆目录链接进 profile：`ln -s "$PWD" ~/.dsh/profiles/desktop/node_modules/@local/dsh-workboard`（目录不存在时先建上级目录）。
+2. 在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 末尾加 `"@local/dsh-workboard"`。
+3. 重启 DSH 桌面端，刷新 GUI 页面。
 
 ## 安装
 
