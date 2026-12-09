@@ -247,15 +247,29 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * 会话里按文本定位并高亮：宿主没有「跳到某条消息」的接口，只能尽力而为。
+     * 会话里定位并高亮一条待办的出处：优先按 todo_write 的 callId 找宿主渲染的
+     * 工具卡片（data-chat-call-id），找不到再退回按文本匹配。
      * 找到就平滑滚到视野中央并描边 4 秒；找不到就静默放弃，跳转本身不受影响。
      */
-    function locateInConversation(text) {
-      const needle = String(text || '').trim().slice(0, 120);
-      if (!needle) return;
+    function locateInConversation(locate) {
+      const callId = locate && typeof locate.callId === 'string' ? locate.callId : '';
+      const needle = String((locate && locate.text) || '').trim().slice(0, 120);
+      if (!callId && !needle) return;
       const reveal = (el) => {
         try {
-          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          // 收起的分组用 hidden="until-found" 占位：派发 beforematch 让宿主展开，
+          // 展开会改变布局，所以下一帧再滚动。
+          const collapsed = [];
+          for (let node = el.parentElement; node !== null; node = node.parentElement) {
+            if (node.getAttribute('hidden') === 'until-found') collapsed.push(node);
+            if (node.hasAttribute('data-conversation-content')) break;
+          }
+          for (let index = collapsed.length - 1; index >= 0; index -= 1) {
+            collapsed[index].dispatchEvent(new Event('beforematch'));
+          }
+          const scroll = () => el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          if (collapsed.length > 0) requestAnimationFrame(scroll);
+          else scroll();
           const previous = el.style.outline;
           el.style.outline = '2px solid #f0a020';
           el.style.outlineOffset = '2px';
@@ -270,6 +284,15 @@ window.__ModuleLoader__.load({
         }
       };
       const isSkipped = (el) => !el || el.closest('style, script, textarea, input') !== null;
+      const findByCallId = (root) => {
+        if (!callId) return null;
+        try {
+          const el = root.querySelector(`[data-chat-call-id="${CSS.escape(callId)}"]`);
+          return el instanceof HTMLElement && !isSkipped(el) ? el : null;
+        } catch {
+          return null;
+        }
+      };
       const find = (root) => {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -291,7 +314,8 @@ window.__ModuleLoader__.load({
         attempts += 1;
         const content = document.querySelector('[data-conversation-content]');
         if (content) {
-          const hit = find(content);
+          // 先按 callId 精确命中宿主渲染的工具卡片，再退回文本匹配。
+          const hit = findByCallId(content) || (needle ? find(content) : null);
           if (hit) {
             reveal(hit);
             return;
@@ -314,30 +338,30 @@ window.__ModuleLoader__.load({
       const t = useBoundT(props.t);
       // 条目跳回会话：uiWorkspace.openSession 是宿主的同步导航接口。
       // 带文本时在会话里尽力定位到对应片段（宿主没有逐条消息的定位 API）。
-      const openSession = (sessionId, locateText) => {
+      const openSession = (sessionId, locate) => {
         if (!sessionId) return;
         try {
           const ui = props.getWorkspace ? props.getWorkspace() : null;
           if (ui && typeof ui.openSession === 'function') {
             ui.openSession(sessionId);
-            if (locateText) locateInConversation(locateText);
+            if (locate) locateInConversation(locate);
           }
         } catch {
           /* 已归档或已删除的会话打不开，保持面板不动。 */
         }
       };
-      const linkProps = (sessionId, locateText) =>
+      const linkProps = (sessionId, locate) =>
         sessionId
           ? {
             className: 'clickable',
             title: t('clickHint'),
             role: 'button',
             tabIndex: 0,
-            onClick: () => openSession(sessionId, locateText),
+            onClick: () => openSession(sessionId, locate),
             onKeyDown: (event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                openSession(sessionId, locateText);
+                openSession(sessionId, locate);
               }
             },
           }
@@ -484,7 +508,7 @@ window.__ModuleLoader__.load({
                   todos.slice(0, 60).map((todo, index) =>
                     h(
                       'li',
-                      { key: `${todo.sessionId}-${index}`, ...linkProps(todo.sessionId, todo.content) },
+                      { key: `${todo.sessionId}-${index}`, ...linkProps(todo.sessionId, { text: todo.content, callId: todo.callId }) },
                       h(StatusDot, { status: todo.status === 'completed' ? 'idle' : todo.status === 'in_progress' ? 'running' : 'todo' }),
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' + (todo.status === 'completed' ? ' wb-done' : '') },
