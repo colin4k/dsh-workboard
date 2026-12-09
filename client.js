@@ -497,11 +497,12 @@ window.__ModuleLoader__.load({
             reveal(hit);
             return;
           }
+          // 长会话按页加载更早的轮次：滚到顶部触发加载，找到即止。
           const scroll = document.querySelector('[data-conversation-scroll]');
-          if (scroll && loads < 3) {
+          if (scroll && loads < 8) {
             loads += 1;
-            scroll.scrollTop = 0;
-            setTimeout(tick, 500);
+            scroll.scrollTo({ top: 0, behavior: 'instant' });
+            setTimeout(tick, 700);
             return;
           }
         }
