@@ -868,7 +868,18 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         localeFace = ctx.locale || null;
-        ctx.locale.register(NS, { zh, en });
+        if (localeFace !== null) {
+          try {
+            const disposeLocale = localeFace.register(NS, { zh, en });
+            // 交给 fiber 的 effect：插件热重载/卸载时清掉字典，避免下次 apply
+            // 撞上「locale namespace ... already has locale」。
+            if (typeof ctx.effect === 'function') ctx.effect(() => disposeLocale());
+          } catch (error) {
+            // 页面热重载（HMR）时 apply 可能再次执行，字典已存在就复用。
+            const message = error instanceof Error ? error.message : String(error);
+            if (!message.includes('already has locale')) throw error;
+          }
+        }
 
         // 侧边栏图标和中间整页必须用同一个 id：宿主点图标时拿的是 sidebar.panellist 的 id。
         ctx.slots.inject('main', () =>
