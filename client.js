@@ -287,10 +287,10 @@ window.__ModuleLoader__.load({
       const sessionTitle = (id) =>
         (sessions.find((session) => session.id === id) || {}).title || id;
 
-      function section(title, hint, children, empty) {
+      function section(title, hint, children, empty, extraClass) {
         return h(
           'section',
-          { className: 'wb-card' },
+          { className: 'wb-card' + (extraClass ? ' ' + extraClass : '') },
           h('h3', null, title),
           hint ? h('p', { className: 'wb-sub' }, hint) : null,
           empty ? h('div', { className: 'wb-empty' }, empty) : null,
@@ -371,6 +371,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             null,
+            'wb-sec-sessions',
           ),
 
           h(
@@ -400,6 +401,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               todos.length === 0 ? t('empty') : null,
+              'wb-sec-todos',
             ),
             section(
               t('sectionGoals'),
@@ -424,6 +426,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               goals.length === 0 ? t('empty') : null,
+              'wb-sec-goals',
             ),
           ),
 
@@ -450,6 +453,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             jobs.length === 0 ? t('empty') : null,
+            'wb-sec-jobs',
           ),
 
           section(
@@ -476,6 +480,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
             schedules.length === 0 ? t('empty') : null,
+            'wb-sec-schedules',
           ),
 
           data?.scope
@@ -499,7 +504,19 @@ window.__ModuleLoader__.load({
 .wb-head p { margin: 2px 0 0; font-size: 12px; opacity: .6; }
 .wb-head .wb-spacer { margin-left: auto; }
 .wb-updated { font-size: 11px; opacity: .55; }
-.wb-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 24px 36px; display: flex; flex-direction: column; gap: 16px; }
+.wb-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 24px 36px;
+           display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.wb-body > .wb-grid { grid-column: 1 / -1; }
+.wb-body > .wb-msg { grid-column: 1 / -1; }
+.wb-sec-sessions { order: 1; grid-column: 1; }
+.wb-sec-todos { order: 2; grid-column: 2; }
+.wb-sec-goals { order: 3; grid-column: 1; }
+.wb-sec-schedules { order: 4; grid-column: 2; }
+.wb-sec-jobs { order: 5; grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .wb-body { grid-template-columns: minmax(0, 1fr); }
+  .wb-sec-sessions, .wb-sec-todos, .wb-sec-goals, .wb-sec-schedules, .wb-sec-jobs { grid-column: 1 / -1; }
+}
 .wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
 .wb-metric { border: 1px solid var(--dsh-color-border, rgba(128,128,128,.24)); border-radius: 10px; padding: 12px 14px; }
 .wb-metric b { display: block; font-size: 22px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
@@ -513,7 +530,7 @@ window.__ModuleLoader__.load({
 .wb-section-body::-webkit-scrollbar-thumb { background: var(--dsh-color-border, rgba(128,128,128,.32)); border-radius: 3px; }
 .wb-section-body::-webkit-scrollbar-track { background: transparent; }
 .wb-sub { margin: 4px 0 12px; font-size: 11px; opacity: .55; line-height: 1.5; }
-.wb-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.wb-cols { display: contents; }
 .wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .wb-list.compact { gap: 8px; }
 .wb-list li { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
@@ -538,7 +555,7 @@ window.__ModuleLoader__.load({
 .wb-btn:disabled { opacity: .5; cursor: default; }
 .wb-msg { font-size: 12px; line-height: 1.6; }
 .wb-msg.err { color: #d05555; }
-.wb-foot { margin: 4px 0 0; font-size: 11px; opacity: .45; }
+.wb-foot { order: 6; grid-column: 1 / -1; margin: 4px 0 0; font-size: 11px; opacity: .45; }
 `;
 
     return {
