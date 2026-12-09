@@ -60,6 +60,7 @@ window.__ModuleLoader__.load({
       messagesLabel: '消息',
       toolsLabel: '工具',
       partialLabel: '部分',
+      clickHint: '点击打开对应会话',
       errorHint: '确认宿主插件已启用；接口地址',
     };
 
@@ -112,6 +113,7 @@ window.__ModuleLoader__.load({
       messagesLabel: 'messages',
       toolsLabel: 'tools',
       partialLabel: 'partial',
+      clickHint: 'Open the related session',
       errorHint: 'Check that the host plugin is enabled; endpoint',
     };
 
@@ -246,6 +248,16 @@ window.__ModuleLoader__.load({
 
     function WorkboardPanel(props) {
       const t = useBoundT(props.t);
+      // 条目跳回会话：uiWorkspace.openSession 是宿主的同步导航接口。
+      const openSession = (sessionId) => {
+        if (!sessionId) return;
+        try {
+          const ui = props.getWorkspace ? props.getWorkspace() : null;
+          if (ui && typeof ui.openSession === 'function') ui.openSession(sessionId);
+        } catch {
+          /* 已归档或已删除的会话打不开，保持面板不动。 */
+        }
+      };
       const [data, setData] = React.useState(null);
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
@@ -388,7 +400,22 @@ window.__ModuleLoader__.load({
                   todos.slice(0, 60).map((todo, index) =>
                     h(
                       'li',
-                      { key: `${todo.sessionId}-${index}` },
+                      {
+                        key: `${todo.sessionId}-${index}`,
+                        className: todo.sessionId ? 'clickable' : undefined,
+                        title: todo.sessionId ? t('clickHint') : undefined,
+                        role: todo.sessionId ? 'button' : undefined,
+                        tabIndex: todo.sessionId ? 0 : undefined,
+                        onClick: todo.sessionId ? () => openSession(todo.sessionId) : undefined,
+                        onKeyDown: todo.sessionId
+                          ? (event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              openSession(todo.sessionId);
+                            }
+                          }
+                          : undefined,
+                      },
                       h(StatusDot, { status: todo.status === 'completed' ? 'idle' : todo.status === 'in_progress' ? 'running' : 'todo' }),
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' + (todo.status === 'completed' ? ' wb-done' : '') },
@@ -467,7 +494,22 @@ window.__ModuleLoader__.load({
                 schedules.map((schedule, index) =>
                   h(
                     'li',
-                    { key: schedule.id || index },
+                    {
+                      key: schedule.id || index,
+                      className: schedule.sessionId ? 'clickable' : undefined,
+                      title: schedule.sessionId ? t('clickHint') : undefined,
+                      role: schedule.sessionId ? 'button' : undefined,
+                      tabIndex: schedule.sessionId ? 0 : undefined,
+                      onClick: schedule.sessionId ? () => openSession(schedule.sessionId) : undefined,
+                      onKeyDown: schedule.sessionId
+                        ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            openSession(schedule.sessionId);
+                          }
+                        }
+                        : undefined,
+                    },
                     h(StatusDot, { status: schedule.active ? 'running' : 'idle' }),
                     h('div', { className: 'wb-session-main' },
                       h('div', { className: 'wb-line' }, h('span', null, schedule.title)),
@@ -534,6 +576,9 @@ window.__ModuleLoader__.load({
 .wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .wb-list.compact { gap: 8px; }
 .wb-list li { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.wb-list li.clickable { cursor: pointer; border-radius: 8px; margin: 0 -4px; padding: 2px 4px; }
+.wb-list li.clickable:hover { background: rgba(128,128,128,.08); }
+.wb-list li.clickable:focus-visible { outline: 2px solid var(--dsh-color-focus, #4c8dff); outline-offset: 1px; }
 .wb-dot { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%;
           background: var(--dsh-color-text-secondary, #8a8a8a); opacity: .55; }
 .wb-dot.on { background: #3fa45b; opacity: 1; }
