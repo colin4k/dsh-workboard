@@ -325,10 +325,23 @@ window.__ModuleLoader__.load({
       completed: 'statusCompleted',
     };
 
+    // 跳转高亮：描边保留到下一次跳转（或面板销毁），不自动消失——用户要看清落在哪一段。
+    let flashState = null;
+    function clearFlash() {
+      if (!flashState) return;
+      const { el, outline, outlineOffset, borderRadius } = flashState;
+      flashState = null;
+      if (el && el.isConnected) {
+        el.style.outline = outline;
+        el.style.outlineOffset = outlineOffset;
+        el.style.borderRadius = borderRadius;
+      }
+    }
+
     /**
      * 会话里定位并高亮一条待办的出处：优先按 todo_write 的 callId 找宿主渲染的
      * 工具卡片（data-chat-call-id），找不到再退回按文本匹配。
-     * 找到就平滑滚到视野中央并描边 4 秒；找不到就静默放弃，跳转本身不受影响。
+     * 找到就滚到视野中央并描边，描边一直留到下一次跳转；找不到就静默放弃，跳转本身不受影响。
      */
     function locateInConversation(locate, previousRoot = null) {
       const callId = locate && typeof locate.callId === 'string' ? locate.callId : '';
@@ -463,15 +476,16 @@ window.__ModuleLoader__.load({
           };
           if (collapsed.length > 0) requestAnimationFrame(scroll);
           else scroll();
-          const previous = el.style.outline;
+          clearFlash();
+          flashState = {
+            el,
+            outline: el.style.outline,
+            outlineOffset: el.style.outlineOffset,
+            borderRadius: el.style.borderRadius,
+          };
           el.style.outline = '2px solid #f0a020';
           el.style.outlineOffset = '2px';
           el.style.borderRadius = '6px';
-          setTimeout(() => {
-            el.style.outline = previous;
-            el.style.outlineOffset = '';
-            el.style.borderRadius = '';
-          }, 4000);
         } catch {
           /* 目标已卸载，跳过高亮。 */
         }
@@ -1137,6 +1151,7 @@ window.__ModuleLoader__.load({
             return () => {
               stopMain();
               stopIcon();
+              clearFlash();
             };
           }),
         );
