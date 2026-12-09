@@ -2,6 +2,22 @@
 
 DSH 工作总览：一页只读面板，汇总所有会话的最近活动、待办、目标、后台任务和定时任务。
 
+## 启用与自检
+
+1. 插件已注册进 `~/.dsh/profiles/desktop` 的 `dsh.profile.bundles`（安装时做过）。
+2. 客户端面板在**页面加载时**注入：刷新 GUI 页面（Cmd+R）后，侧栏底部应出现「工作总览」图标。
+3. 宿主接口要**重启 DSH 桌面端**后才换新代码（当前进程是旧版本，接口会返回没有 `build` 字段的旧结构）。
+4. 自检命令：
+
+```bash
+curl -s -H 'Host: 127.0.0.1:53240' http://127.0.0.1:53240/api/dsh-workboard/overview \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('build'), len(d['sessions']), len(d['todos']))"
+```
+
+看到 `build = 2026-12-09.1` 即宿主已是新代码。
+
+**回滚**：删掉 `~/.dsh/profiles/desktop/package.json` 里 `dsh.profile.bundles` 的 `@local/dsh-workboard` 一项，再重启。
+
 ## 安装
 
 ```bash
