@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Work overview",
+    "description": "Read-only overview of every DSH session, todo, goal, background job and schedule.",
+    "detail": "docs/DETAIL.md"
+  }
+}

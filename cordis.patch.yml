@@ -1,0 +1,3 @@
+- insert:
+    - id: workboard
+      name: '@local/dsh-workboard'

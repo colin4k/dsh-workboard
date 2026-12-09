@@ -1,0 +1,571 @@
+// 浏览器半边：把所有会话的工作痕迹聚合成一页只读面板。
+// 不是 ESM——宿主当普通脚本加载，靠 window.__ModuleLoader__.load 注册工厂。
+// React 由模块系统提供，不能自己装。
+window.__ModuleLoader__.load({
+  id: '@local/dsh-workboard',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+
+    const NS = 'dsh-workboard';
+    const API = '/api/dsh-workboard';
+    const PANEL_ID = 'workboard';
+
+    const zh = {
+      panelTitle: '工作总览',
+      panelSubtitle: '整个 DSH 里正在发生的事：会话、待办、目标、后台任务和定时任务。全部只读。',
+      refresh: '刷新',
+      refreshing: '刷新中…',
+      updatedAt: '更新于',
+      failed: '读取工作总览失败',
+      empty: '暂时没有内容。',
+      justNow: '刚刚',
+      minuteUnit: '分钟前',
+      hourUnit: '小时前',
+      dayUnit: '天前',
+      metricMessages: '今日消息',
+      metricActive: '今日活跃会话',
+      metricTodos: '未完成待办',
+      metricGoals: '进行中目标',
+      metricJobs: '后台任务',
+      metricSchedules: '定时任务',
+      metricWorkspaces: '工作区',
+      sectionSessions: '最近会话',
+      sectionSessionsHint: '按最后活动时间排，点开的那一栏只是展示，不改任何内容。',
+      sectionTodos: '待办',
+      sectionTodosHint: '每个会话最后一版 todo_write 的内容。',
+      sectionGoals: '目标',
+      sectionGoalsHint: '最近创建的目标和它们的当前状态。',
+      sectionJobs: '后台任务',
+      sectionJobsHint: '注册了但还没结束的任务。',
+      sectionSchedules: '定时任务',
+      sectionSchedulesHint: '来自宿主 schedule 存储，显示下次触发规则。',
+      statusRunning: '进行中',
+      statusIdle: '空闲',
+      todosOpen: '条未完成',
+      jobsActive: '个在跑',
+      goalActive: '进行中',
+      goalCompleted: '已完成',
+      goalBlocked: '受阻',
+      goalPaused: '已暂停',
+      statusPending: '待办',
+      statusInProgress: '进行中',
+      statusCompleted: '已完成',
+      freqDaily: '每天',
+      freqWeekly: '每周',
+      freqMonthly: '每月',
+      scheduleActive: '启用',
+      schedulePaused: '已暂停',
+      truncated: '只列了前 {n} 条，其余省略。',
+      scope: '扫描范围：最近 {days} 天、{scanned} 个会话（共 {files} 个日志）',
+      messagesLabel: '消息',
+      turnsLabel: '回合',
+      toolsLabel: '工具',
+      errorHint: '确认宿主插件已启用；接口地址',
+    };
+
+    const en = {
+      panelTitle: 'Work overview',
+      panelSubtitle: 'Everything happening across DSH: sessions, todos, goals, background jobs and schedules. Read-only.',
+      refresh: 'Refresh',
+      refreshing: 'Refreshing…',
+      updatedAt: 'Updated',
+      failed: 'Failed to load the work overview',
+      empty: 'Nothing here yet.',
+      justNow: 'just now',
+      minuteUnit: 'm ago',
+      hourUnit: 'h ago',
+      dayUnit: 'd ago',
+      metricMessages: 'Messages today',
+      metricActive: 'Active sessions',
+      metricTodos: 'Open todos',
+      metricGoals: 'Active goals',
+      metricJobs: 'Background jobs',
+      metricSchedules: 'Schedules',
+      metricWorkspaces: 'Workspaces',
+      sectionSessions: 'Recent sessions',
+      sectionSessionsHint: 'Sorted by last activity. This view never changes anything.',
+      sectionTodos: 'Todos',
+      sectionTodosHint: 'The latest todo_write in each session.',
+      sectionGoals: 'Goals',
+      sectionGoalsHint: 'Recently created goals and their current state.',
+      sectionJobs: 'Background jobs',
+      sectionJobsHint: 'Registered and not yet settled.',
+      sectionSchedules: 'Schedules',
+      sectionSchedulesHint: 'From the host schedule store; shows the recurrence rule.',
+      statusRunning: 'running',
+      statusIdle: 'idle',
+      todosOpen: 'open',
+      jobsActive: 'running',
+      goalActive: 'active',
+      goalCompleted: 'completed',
+      goalBlocked: 'blocked',
+      goalPaused: 'paused',
+      statusPending: 'pending',
+      statusInProgress: 'in progress',
+      statusCompleted: 'done',
+      freqDaily: 'daily',
+      freqWeekly: 'weekly',
+      freqMonthly: 'monthly',
+      scheduleActive: 'on',
+      schedulePaused: 'paused',
+      truncated: 'Showing the first {n}; the rest is omitted.',
+      scope: 'Scope: last {days} days, {scanned} sessions ({files} logs)',
+      messagesLabel: 'messages',
+      turnsLabel: 'turns',
+      toolsLabel: 'tools',
+      errorHint: 'Check that the host plugin is enabled; endpoint',
+    };
+
+    let localeFace = null;
+
+    function useLocaleRevision() {
+      const subscribe = React.useCallback(
+        (listener) => (localeFace ? localeFace.subscribe(listener) : () => {}),
+        [],
+      );
+      const getSnapshot = React.useCallback(
+        () => (localeFace ? localeFace.getSnapshot().revision : 0),
+        [],
+      );
+      return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    }
+
+    function useBoundT(fallback) {
+      const revision = useLocaleRevision();
+      const latest = React.useRef(fallback);
+      latest.current = fallback;
+      return React.useMemo(
+        () => latest.current || (localeFace ? localeFace.bind(NS) : (key) => key),
+        [revision],
+      );
+    }
+
+    async function request(path) {
+      const res = await fetch(API + path, { credentials: 'same-origin', cache: 'no-store' });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+      if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      return body;
+    }
+
+    function relative(ts, t) {
+      if (!ts) return '';
+      const diff = Date.now() - ts;
+      if (diff < 60_000) return t('justNow');
+      if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} ${t('minuteUnit')}`;
+      if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} ${t('hourUnit')}`;
+      return `${Math.floor(diff / 86_400_000)} ${t('dayUnit')}`;
+    }
+
+    function stamp(ts) {
+      if (!ts) return '';
+      const date = new Date(ts);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function describeRrule(text, t) {
+      const line = String(text || '')
+        .split('\n')
+        .find((item) => item.startsWith('RRULE:'));
+      if (!line) return '';
+      const rule = {};
+      for (const part of line.replace('RRULE:', '').split(';')) {
+        const [key, value] = part.split('=');
+        if (key) rule[key] = value;
+      }
+      const freq = { DAILY: t('freqDaily'), WEEKLY: t('freqWeekly'), MONTHLY: t('freqMonthly') }[rule.FREQ]
+        || rule.FREQ
+        || '';
+      const at = rule.BYHOUR
+        ? `${String(rule.BYHOUR).padStart(2, '0')}:${String(rule.BYMINUTE || '0').padStart(2, '0')}`
+        : '';
+      return [freq, at].filter(Boolean).join(' ');
+    }
+
+    function Metric({ label, value, alert }) {
+      return h(
+        'div',
+        { className: 'wb-metric' + (alert ? ' alert' : '') },
+        h('b', null, value ?? 0),
+        h('span', null, label),
+      );
+    }
+
+    function StatusDot({ status }) {
+      const running = status === 'running' || status === 'in_progress' || status === 'active';
+      return h('span', { className: 'wb-dot' + (running ? ' on' : ''), 'aria-hidden': true });
+    }
+
+    function WorkboardIcon({ size }) {
+      const dim = typeof size === 'number' ? size : 18;
+      return h(
+        'svg',
+        {
+          width: dim,
+          height: dim,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+          style: { display: 'block' },
+        },
+        h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2.5 }),
+        h('path', { d: 'M3 9h18' }),
+        h('path', { d: 'M8 9v11' }),
+        h('path', { d: 'M12 13h5' }),
+        h('path', { d: 'M12 16.5h3' }),
+      );
+    }
+
+    const GOAL_STATUS_KEY = {
+      active: 'goalActive',
+      completed: 'goalCompleted',
+      blocked: 'goalBlocked',
+      paused: 'goalPaused',
+    };
+    const TODO_STATUS_KEY = {
+      pending: 'statusPending',
+      in_progress: 'statusInProgress',
+      completed: 'statusCompleted',
+    };
+
+    function WorkboardPanel(props) {
+      const t = useBoundT(props.t);
+      const [data, setData] = React.useState(null);
+      const [error, setError] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const [reload, setReload] = React.useState(0);
+
+      React.useEffect(() => {
+        let alive = true;
+        setBusy(true);
+        request('/overview')
+          .then((next) => {
+            if (!alive) return;
+            setData(next);
+            setError('');
+          })
+          .catch((err) => {
+            if (alive) setError(`${t('failed')}：${err.message || err}`);
+          })
+          .finally(() => {
+            if (alive) setBusy(false);
+          });
+        return () => {
+          alive = false;
+        };
+      }, [reload]);
+
+      React.useEffect(() => {
+        const timer = setInterval(() => setReload((n) => n + 1), 30_000);
+        return () => clearInterval(timer);
+      }, []);
+
+      const today = data?.today || {};
+      const totals = data?.totals || {};
+      const sessions = data?.sessions || [];
+      const todos = data?.todos || [];
+      const goals = data?.goals || [];
+      const jobs = data?.jobs || [];
+      const schedules = data?.schedules || [];
+
+      const sessionTitle = (id) =>
+        (sessions.find((session) => session.id === id) || {}).title || id;
+
+      function section(title, hint, children, empty) {
+        return h(
+          'section',
+          { className: 'wb-card' },
+          h('h3', null, title),
+          hint ? h('p', { className: 'wb-sub' }, hint) : null,
+          empty ? h('div', { className: 'wb-empty' }, empty) : null,
+          children,
+        );
+      }
+
+      return h(
+        'div',
+        { className: 'wb-page', 'data-dsh-workboard-view': '' },
+        h('style', null, CSS),
+        h(
+          'div',
+          { className: 'wb-head' },
+          h('div', null,
+            h('h2', null, t('panelTitle')),
+            h('p', null, t('panelSubtitle'))),
+          h('span', { className: 'wb-spacer' }),
+          data?.generatedAt ? h('span', { className: 'wb-updated' }, `${t('updatedAt')} ${stamp(Date.parse(data.generatedAt))}`) : null,
+          h(
+            'button',
+            { className: 'wb-btn', type: 'button', disabled: busy, onClick: () => setReload((n) => n + 1) },
+            busy ? t('refreshing') : t('refresh'),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'wb-body' },
+          error
+            ? h('div', { className: 'wb-msg err' }, error, h('br'), `${t('errorHint')} ${API}/overview`)
+            : null,
+
+          h(
+            'div',
+            { className: 'wb-grid' },
+            h(Metric, { label: t('metricMessages'), value: (today.userMessages || 0) + (today.assistantMessages || 0) }),
+            h(Metric, { label: t('metricActive'), value: today.activeSessions || 0 }),
+            h(Metric, { label: t('metricTodos'), value: totals.todosOpen || 0, alert: (totals.todosOpen || 0) > 0 }),
+            h(Metric, { label: t('metricGoals'), value: totals.goalsActive || 0 }),
+            h(Metric, { label: t('metricJobs'), value: totals.jobsActive || 0 }),
+            h(Metric, { label: t('metricSchedules'), value: totals.schedulesActive || 0 }),
+            h(Metric, { label: t('metricWorkspaces'), value: totals.workspaces || 0 }),
+          ),
+
+          section(
+            t('sectionSessions'),
+            t('sectionSessionsHint'),
+            sessions.length === 0
+              ? null
+              : h(
+                'ul',
+                { className: 'wb-list' },
+                sessions.slice(0, 30).map((session) =>
+                  h(
+                    'li',
+                    { key: session.id || session.sessionDir },
+                    h(StatusDot, { status: session.status }),
+                    h('div', { className: 'wb-session-main' },
+                      h('div', { className: 'wb-line' },
+                        h('strong', null, session.title),
+                        session.status === 'running'
+                          ? h('span', { className: 'wb-pill on' }, t('statusRunning'))
+                          : h('span', { className: 'wb-pill' }, t('statusIdle'))),
+                      h('div', { className: 'wb-meta' },
+                        h('span', null, session.workspace || session.cwd || ''),
+                        h('span', { className: 'wb-sep' }, '·'),
+                        h('span', null, relative(session.lastAt, t)),
+                        h('span', { className: 'wb-sep' }, '·'),
+                        h('span', null, `${session.userMessages + session.assistantMessages} ${t('messagesLabel')}`),
+                        h('span', { className: 'wb-sep' }, '·'),
+                        h('span', null, `${session.toolCalls} ${t('toolsLabel')}`),
+                        session.todoOpen > 0
+                          ? h('span', { className: 'wb-pill warn' }, `${session.todoOpen} ${t('todosOpen')}`)
+                          : null,
+                      )),
+                  ),
+                ),
+              ),
+            null,
+          ),
+
+          h(
+            'div',
+            { className: 'wb-cols' },
+            section(
+              t('sectionTodos'),
+              t('sectionTodosHint'),
+              todos.length === 0
+                ? null
+                : h(
+                  'ul',
+                  { className: 'wb-list compact' },
+                  todos.slice(0, 60).map((todo, index) =>
+                    h(
+                      'li',
+                      { key: `${todo.sessionId}-${index}` },
+                      h(StatusDot, { status: todo.status === 'completed' ? 'idle' : todo.status === 'in_progress' ? 'running' : 'todo' }),
+                      h('div', { className: 'wb-session-main' },
+                        h('div', { className: 'wb-line' + (todo.status === 'completed' ? ' wb-done' : '') },
+                          h('span', null, todo.content)),
+                        h('div', { className: 'wb-meta' },
+                          h('span', { className: 'wb-pill' }, t(TODO_STATUS_KEY[todo.status] || 'statusPending')),
+                          h('span', { className: 'wb-sep' }, '·'),
+                          h('span', null, todo.sessionTitle || sessionTitle(todo.sessionId)))),
+                    ),
+                  ),
+                ),
+              todos.length === 0 ? t('empty') : null,
+            ),
+            section(
+              t('sectionGoals'),
+              t('sectionGoalsHint'),
+              goals.length === 0
+                ? null
+                : h(
+                  'ul',
+                  { className: 'wb-list compact' },
+                  goals.slice(0, 12).map((goal, index) =>
+                    h(
+                      'li',
+                      { key: `${goal.sessionId}-${index}` },
+                      h(StatusDot, { status: goal.status === 'active' ? 'running' : 'idle' }),
+                      h('div', { className: 'wb-session-main' },
+                        h('div', { className: 'wb-line' }, h('span', null, goal.objective)),
+                        h('div', { className: 'wb-meta' },
+                          h('span', { className: 'wb-pill' + (goal.status === 'active' ? ' on' : '') }, t(GOAL_STATUS_KEY[goal.status] || 'goalActive')),
+                          h('span', { className: 'wb-sep' }, '·'),
+                          h('span', null, goal.sessionTitle || sessionTitle(goal.sessionId)))),
+                    ),
+                  ),
+                ),
+              goals.length === 0 ? t('empty') : null,
+            ),
+          ),
+
+          section(
+            t('sectionJobs'),
+            t('sectionJobsHint'),
+            jobs.length === 0
+              ? null
+              : h(
+                'ul',
+                { className: 'wb-list compact' },
+                jobs.slice(0, 20).map((job) =>
+                  h(
+                    'li',
+                    { key: job.id },
+                    h(StatusDot, { status: 'running' }),
+                    h('div', { className: 'wb-session-main' },
+                      h('div', { className: 'wb-line' }, h('span', null, job.label || job.kind)),
+                      h('div', { className: 'wb-meta' },
+                        h('span', { className: 'wb-pill' }, job.kind),
+                        h('span', { className: 'wb-sep' }, '·'),
+                        h('span', null, relative(job.startedAt, t)))),
+                  ),
+                ),
+              ),
+            jobs.length === 0 ? t('empty') : null,
+          ),
+
+          section(
+            t('sectionSchedules'),
+            t('sectionSchedulesHint'),
+            schedules.length === 0
+              ? null
+              : h(
+                'ul',
+                { className: 'wb-list compact' },
+                schedules.map((schedule) =>
+                  h(
+                    'li',
+                    { key: schedule.id },
+                    h(StatusDot, { status: schedule.active ? 'running' : 'idle' }),
+                    h('div', { className: 'wb-session-main' },
+                      h('div', { className: 'wb-line' }, h('span', null, schedule.title)),
+                      h('div', { className: 'wb-meta' },
+                        h('span', { className: 'wb-pill' + (schedule.active ? ' on' : '') }, schedule.active ? t('scheduleActive') : t('schedulePaused')),
+                        h('span', { className: 'wb-sep' }, '·'),
+                        h('span', null, describeRrule(schedule.rrule, t))),
+                      ),
+                  ),
+                ),
+              ),
+            schedules.length === 0 ? t('empty') : null,
+          ),
+
+          data?.scope
+            ? h('p', { className: 'wb-foot' },
+              t('scope')
+                .replace('{days}', String(data.scope.days))
+                .replace('{scanned}', String(data.scope.scanned))
+                .replace('{files}', String(data.scope.files)))
+            : null,
+        ),
+      );
+    }
+
+    const CSS = `
+.wb-page { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%;
+           min-width: 0; min-height: 0; background: var(--dsw-alias-bg-base, transparent); color: inherit; }
+[data-platform='darwin'] .wb-page { padding-block-start: var(--dsh-frame-top-clearance, 0px); }
+.wb-head { display: flex; align-items: center; gap: 12px; padding: 16px 24px 12px; flex-wrap: wrap;
+           border-bottom: 1px solid var(--dsh-color-border, rgba(128,128,128,.2)); }
+.wb-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.wb-head p { margin: 2px 0 0; font-size: 12px; opacity: .6; }
+.wb-head .wb-spacer { margin-left: auto; }
+.wb-updated { font-size: 11px; opacity: .55; }
+.wb-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 24px 36px; display: flex; flex-direction: column; gap: 16px; }
+.wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.wb-metric { border: 1px solid var(--dsh-color-border, rgba(128,128,128,.24)); border-radius: 10px; padding: 12px 14px; }
+.wb-metric b { display: block; font-size: 22px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.wb-metric span { display: block; margin-top: 4px; font-size: 11px; opacity: .62; }
+.wb-metric.alert b { color: var(--dsh-color-warning, #c98a2b); }
+.wb-card { border: 1px solid var(--dsh-color-border, rgba(128,128,128,.24)); border-radius: 12px; padding: 14px 16px; }
+.wb-card h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.wb-sub { margin: 4px 0 12px; font-size: 11px; opacity: .55; line-height: 1.5; }
+.wb-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.wb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.wb-list.compact { gap: 8px; }
+.wb-list li { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.wb-dot { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%;
+          background: var(--dsh-color-text-secondary, #8a8a8a); opacity: .55; }
+.wb-dot.on { background: #3fa45b; opacity: 1; }
+.wb-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.wb-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; line-height: 1.45; font-size: 12.5px; }
+.wb-line strong { font-weight: 600; }
+.wb-done { text-decoration: line-through; opacity: .55; }
+.wb-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; opacity: .62; }
+.wb-sep { opacity: .5; }
+.wb-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+           border: 1px solid var(--dsh-color-border, rgba(128,128,128,.3)); font-size: 10.5px; line-height: 1.6; }
+.wb-pill.on { color: #3fa45b; border-color: rgba(63,164,91,.45); }
+.wb-pill.warn { color: #c98a2b; border-color: rgba(201,138,43,.4); }
+.wb-empty { font-size: 12px; opacity: .5; padding: 4px 0; }
+.wb-btn { padding: 6px 13px; font-size: 12px; border-radius: 7px; cursor: pointer; font-family: inherit;
+          border: 1px solid var(--dsh-color-border, rgba(128,128,128,.35));
+          background: var(--dsh-color-button-bg, transparent); color: inherit; }
+.wb-btn:hover:not(:disabled) { border-color: var(--dsh-color-text-secondary, #8a8a8a); }
+.wb-btn:disabled { opacity: .5; cursor: default; }
+.wb-msg { font-size: 12px; line-height: 1.6; }
+.wb-msg.err { color: #d05555; }
+.wb-foot { margin: 4px 0 0; font-size: 11px; opacity: .45; }
+`;
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        localeFace = ctx.locale || null;
+        ctx.locale.register(NS, { zh, en });
+
+        // 侧边栏图标和中间整页必须用同一个 id：宿主点图标时拿的是 sidebar.panellist 的 id。
+        ctx.slots.inject('main', () =>
+          ctx.slots.inject('sidebar.panellist', () => {
+            const stopMain = ctx.slots.register(
+              {
+                name: 'main',
+                key: PANEL_ID,
+                inject: () => ({
+                  getLayout: () => ctx.get('layout') ?? null,
+                  getWorkspace: () => ctx.get('uiWorkspace') ?? null,
+                }),
+              },
+              WorkboardPanel,
+            );
+            const stopIcon = ctx.slots.register(
+              {
+                name: 'sidebar.panellist',
+                id: PANEL_ID,
+                order: 41,
+                label: () => (localeFace ? localeFace.bind(NS)('panelTitle') : '工作总览'),
+                locale: NS,
+              },
+              WorkboardIcon,
+            );
+            return () => {
+              stopMain();
+              stopIcon();
+            };
+          }),
+        );
+      },
+    };
+  },
+});
