@@ -61,6 +61,7 @@ window.__ModuleLoader__.load({
       messagesLabel: '消息',
       turnsLabel: '回合',
       toolsLabel: '工具',
+      partialLabel: '部分',
       errorHint: '确认宿主插件已启用；接口地址',
     };
 
@@ -114,6 +115,7 @@ window.__ModuleLoader__.load({
       messagesLabel: 'messages',
       turnsLabel: 'turns',
       toolsLabel: 'tools',
+      partialLabel: 'partial',
       errorHint: 'Check that the host plugin is enabled; endpoint',
     };
 
@@ -133,24 +135,32 @@ window.__ModuleLoader__.load({
 
     function useBoundT(fallback) {
       const revision = useLocaleRevision();
-      const latest = React.useRef(fallback);
-      latest.current = fallback;
       return React.useMemo(
-        () => latest.current || (localeFace ? localeFace.bind(NS) : (key) => key),
-        [revision],
+        () => fallback || (localeFace ? localeFace.bind(NS) : (key) => key),
+        [revision, fallback],
       );
     }
 
     async function request(path) {
-      const res = await fetch(API + path, { credentials: 'same-origin', cache: 'no-store' });
-      let body = null;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 20_000) : null;
       try {
-        body = await res.json();
-      } catch {
-        body = null;
+        const res = await fetch(API + path, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        let body = null;
+        try {
+          body = await res.json();
+        } catch {
+          body = null;
+        }
+        if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
+        return body;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
-      return body;
     }
 
     function relative(ts, t) {
@@ -352,6 +362,7 @@ window.__ModuleLoader__.load({
                         h('span', null, session.workspace || session.cwd || ''),
                         h('span', { className: 'wb-sep' }, '·'),
                         h('span', null, relative(session.lastAt, t)),
+                        session.partial ? h('span', { className: 'wb-pill' }, t('partialLabel')) : null,
                         h('span', { className: 'wb-sep' }, '·'),
                         h('span', null, `${session.userMessages + session.assistantMessages} ${t('messagesLabel')}`),
                         h('span', { className: 'wb-sep' }, '·'),
@@ -453,10 +464,10 @@ window.__ModuleLoader__.load({
               : h(
                 'ul',
                 { className: 'wb-list compact' },
-                schedules.map((schedule) =>
+                schedules.map((schedule, index) =>
                   h(
                     'li',
-                    { key: schedule.id },
+                    { key: schedule.id || index },
                     h(StatusDot, { status: schedule.active ? 'running' : 'idle' }),
                     h('div', { className: 'wb-session-main' },
                       h('div', { className: 'wb-line' }, h('span', null, schedule.title)),

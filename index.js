@@ -1,6 +1,9 @@
 // 插件入口（宿主半边）。
-// 只做三件事：建扫描器、挂只读 HTTP 接口、起一个定时器让快照别太旧。
+// 只做三件事：建扫描器、挂只读 HTTP 接口、启动后预热一次快照。
 // 不写入任何会话事件，也不改任何配置——这是纯只读面板。
+//
+// 扫描全部走分片异步版（每 20 个日志让出事件循环），所以无论预热还是接口请求
+// 都不会把宿主卡住几秒。
 import { createHttpApi, BASE_PATH } from './lib/http.js';
 import { createScanner } from './lib/scanner.js';
 
@@ -8,17 +11,13 @@ export const name = 'dsh-workboard';
 
 export function apply(ctx) {
   const scanner = createScanner();
-  const api = createHttpApi({ snapshot: scanner.snapshot });
+  const api = createHttpApi({ snapshot: scanner.snapshotAsync });
 
-  // 首次扫描要解压上百个日志、好几秒；放到定时器里异步做，别卡住宿主启动。
+  // 启动 5 秒后预热，避开宿主启动最忙的那一段；失败就等面板第一次请求再算。
   ctx.effect(() => {
     const warm = setTimeout(() => {
-      try {
-        scanner.snapshot(true);
-      } catch {
-        // 失败就等面板打开时的请求再算。
-      }
-    }, 2_000);
+      scanner.snapshotAsync(true).catch(() => {});
+    }, 5_000);
     warm.unref?.();
     return () => clearTimeout(warm);
   });
@@ -37,18 +36,5 @@ export function apply(ctx) {
         }
       };
     });
-  });
-
-  ctx.effect(() => {
-    // 20 秒缓存 + 60 秒保底刷新：页面自刷新时数据最多旧一分钟。
-    const timer = setInterval(() => {
-      try {
-        scanner.snapshot(true);
-      } catch {
-        // 扫描失败保留上一份快照。
-      }
-    }, 60_000);
-    timer.unref?.();
-    return () => clearInterval(timer);
   });
 }
