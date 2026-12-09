@@ -6,6 +6,7 @@
 // 都不会把宿主卡住几秒。
 import { createHttpApi, BASE_PATH } from './lib/http.js';
 import { createScanner } from './lib/scanner.js';
+import { disposeSearch } from './lib/search.js';
 
 export const name = 'dsh-workboard';
 
@@ -20,6 +21,15 @@ export function apply(ctx) {
     }, 5_000);
     warm.unref?.();
     return () => clearTimeout(warm);
+  });
+
+  // 搜索用的常驻 worker 池跟随插件生命周期回收。
+  ctx.effect(() => () => {
+    try {
+      disposeSearch();
+    } catch {
+      // worker 已经退出。
+    }
   });
 
   // 宿主服务要在 apply 里局部 inject 才拿得到，直接读 ctx.webServer 会抛错。

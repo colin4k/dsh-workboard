@@ -1,6 +1,6 @@
 # dsh-workboard
 
-DSH 工作总览：一页只读面板，汇总所有会话的最近活动、待办、目标、后台任务和定时任务。
+DSH 工作总览：一页只读面板，汇总所有会话的最近活动、待办、目标、后台任务和定时任务，并可按关键词搜索全部会话内容（用户与助手消息）。
 
 ## 启用与自检
 
@@ -44,7 +44,9 @@ index.js          宿主入口：扫描器 + 只读 HTTP 接口
 lib/zstd.js       多帧 zstd 解码（会话日志是一条事件一帧）
 lib/fold.js       事件折叠：标题、计数、待办、目标、任务
 lib/scanner.js    扫描 ~/.dsh/sessions 与 schedule.json，聚合快照
-lib/http.js       GET /api/dsh-workboard/{overview,refresh}
+lib/search.js     搜索调度：常驻 worker 池、分页
+lib/search-worker.js  会话正文解析与关键词匹配（线程内缓存）
+lib/http.js       GET /api/dsh-workboard/{overview,refresh,search}
 client.js         浏览器面板（sidebar.panellist + main 插槽）
 locale/*.json     插件标题/描述（中英）
 ```
@@ -53,7 +55,7 @@ locale/*.json     插件标题/描述（中英）
 
 - 不写会话事件、不改 `todo`/`goal`/`schedule`。
 - 接口仅回环可访问，拒绝跨站请求。
-- 面板不展示对话正文，只展示结构化摘要。
+- 面板不展示完整对话正文，只展示结构化摘要；搜索时按需返回命中片段。
 
 ## 配置
 

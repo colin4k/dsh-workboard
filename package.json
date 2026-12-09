@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-workboard",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Read-only overview of every DSH session, todo, goal, background job and schedule.",
   "type": "module",

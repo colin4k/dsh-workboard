@@ -62,6 +62,17 @@ window.__ModuleLoader__.load({
       partialLabel: '部分',
       clickHint: '点击打开对应会话',
       errorHint: '确认宿主插件已启用；接口地址',
+      searchPlaceholder: '搜索全部会话内容（用户与助手消息）',
+      searchButton: '搜索',
+      searching: '搜索中…',
+      searchClear: '关闭结果',
+      searchSummary: '匹配 {total} 条 · 第 {page}/{pages} 页',
+      searchPrev: '上一页',
+      searchNext: '下一页',
+      searchNoResults: '没有匹配的会话内容',
+      searchRoleUser: '我',
+      searchRoleAssistant: '助手',
+      searchFailed: '搜索失败',
     };
 
     const en = {
@@ -115,6 +126,17 @@ window.__ModuleLoader__.load({
       partialLabel: 'partial',
       clickHint: 'Open the related session',
       errorHint: 'Check that the host plugin is enabled; endpoint',
+      searchPlaceholder: 'Search all session content (user and assistant messages)',
+      searchButton: 'Search',
+      searching: 'Searching…',
+      searchClear: 'Clear',
+      searchSummary: '{total} matches · page {page}/{pages}',
+      searchPrev: 'Previous',
+      searchNext: 'Next',
+      searchNoResults: 'No matching session content',
+      searchRoleUser: 'Me',
+      searchRoleAssistant: 'Assistant',
+      searchFailed: 'Search failed',
     };
 
     let localeFace = null;
@@ -139,11 +161,12 @@ window.__ModuleLoader__.load({
       );
     }
 
-    async function request(path) {
+    async function request(path, query) {
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 20_000) : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 30_000) : null;
+      const suffix = query ? `?${new URLSearchParams(query).toString()}` : '';
       try {
-        const res = await fetch(API + path, {
+        const res = await fetch(API + path + suffix, {
           credentials: 'same-origin',
           cache: 'no-store',
           ...(controller ? { signal: controller.signal } : {}),
@@ -175,6 +198,41 @@ window.__ModuleLoader__.load({
       const date = new Date(ts);
       const pad = (n) => String(n).padStart(2, '0');
       return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    // 搜索结果里的关键词高亮：查询词按空格拆开，所有命中区间合并后包 <mark>。
+    function highlightText(text, query) {
+      const source = String(text || '');
+      const tokens = String(query || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+      if (tokens.length === 0 || source === '') return source;
+      const lower = source.toLowerCase();
+      const ranges = [];
+      for (const token of tokens) {
+        let from = 0;
+        while (from < lower.length) {
+          const at = lower.indexOf(token, from);
+          if (at < 0) break;
+          ranges.push([at, at + token.length]);
+          from = at + token.length;
+        }
+      }
+      if (ranges.length === 0) return source;
+      ranges.sort((left, right) => left[0] - right[0]);
+      const merged = [];
+      for (const range of ranges) {
+        const last = merged[merged.length - 1];
+        if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+        else merged.push([range[0], range[1]]);
+      }
+      const nodes = [];
+      let cursor = 0;
+      for (const [start, end] of merged) {
+        if (start > cursor) nodes.push(source.slice(cursor, start));
+        nodes.push(h('mark', { key: `${start}-${end}`, className: 'wb-mark' }, source.slice(start, end)));
+        cursor = end;
+      }
+      if (cursor < source.length) nodes.push(source.slice(cursor));
+      return nodes;
     }
 
     function describeRrule(text, t) {
@@ -370,6 +428,29 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [reload, setReload] = React.useState(0);
+      // 全库搜索：文本搜索由宿主侧扫描全部会话文件，结果按 50 条分页。
+      const [queryText, setQueryText] = React.useState('');
+      const [searching, setSearching] = React.useState(false);
+      const [result, setResult] = React.useState(null);
+      const [searchError, setSearchError] = React.useState('');
+
+      const runSearch = (raw, offset) => {
+        const text = String(raw || '').trim();
+        if (text === '') {
+          setResult(null);
+          return;
+        }
+        if (searching) return;
+        setSearching(true);
+        setSearchError('');
+        request('/search', { q: text, offset: offset || 0 })
+          .then((next) => setResult(next))
+          .catch((err) => {
+            setSearchError(`${t('searchFailed')}：${(err && err.message) || err}`);
+            setResult(null);
+          })
+          .finally(() => setSearching(false));
+      };
 
       React.useEffect(() => {
         let alive = true;
@@ -438,9 +519,89 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
+          { className: 'wb-search' },
+          h('input', {
+            className: 'wb-search-input',
+            type: 'search',
+            value: queryText,
+            placeholder: t('searchPlaceholder'),
+            'aria-label': t('searchPlaceholder'),
+            onChange: (event) => setQueryText(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') runSearch(queryText, 0);
+            },
+          }),
+          h(
+            'button',
+            { className: 'wb-search-btn', type: 'button', disabled: searching, onClick: () => runSearch(queryText, 0) },
+            searching ? t('searching') : t('searchButton'),
+          ),
+          result
+            ? h('button', {
+              className: 'wb-search-btn ghost',
+              type: 'button',
+              onClick: () => {
+                setResult(null);
+                setQueryText('');
+              },
+            }, t('searchClear'))
+            : null,
+        ),
+        h(
+          'div',
           { className: 'wb-body' },
           error
             ? h('div', { className: 'wb-msg err' }, error, h('br'), `${t('errorHint')} ${API}/overview`)
+            : null,
+          searchError
+            ? h('div', { className: 'wb-msg err' }, searchError)
+            : null,
+          result
+            ? h(
+              'div',
+              { className: 'wb-search-results' },
+              h(
+                'div',
+                { className: 'wb-search-meta' },
+                h('span', null, t('searchSummary')
+                  .replace('{total}', String(result.total))
+                  .replace('{page}', String(Math.floor(result.offset / result.limit) + 1))
+                  .replace('{pages}', String(Math.max(1, Math.ceil(result.total / result.limit))))),
+                h('span', { className: 'wb-spacer' }),
+                h('button', {
+                  className: 'wb-btn',
+                  type: 'button',
+                  disabled: searching || result.offset <= 0,
+                  onClick: () => runSearch(result.query, result.offset - result.limit),
+                }, t('searchPrev')),
+                h('button', {
+                  className: 'wb-btn',
+                  type: 'button',
+                  disabled: searching || result.offset + result.limit >= result.total,
+                  onClick: () => runSearch(result.query, result.offset + result.limit),
+                }, t('searchNext')),
+              ),
+              result.items.length === 0
+                ? h('div', { className: 'wb-empty' }, t('searchNoResults'))
+                : h(
+                  'ul',
+                  { className: 'wb-list' },
+                  result.items.map((item, index) => {
+                    const locateText = String(item.snippet || '').replace(/^…/, '').slice(0, 60);
+                    return h(
+                      'li',
+                      { key: `${item.sessionId}-${item.at || index}-${index}`, ...linkProps(item.sessionId, { text: locateText }) },
+                      h('div', { className: 'wb-session-main' },
+                        h('div', { className: 'wb-line' },
+                          h('strong', null, item.title || item.sessionId),
+                          h('span', { className: 'wb-pill' + (item.role === 'user' ? ' on' : '') },
+                            item.role === 'user' ? t('searchRoleUser') : t('searchRoleAssistant')),
+                          item.at ? h('span', { className: 'wb-search-at' }, stamp(item.at)) : null),
+                        h('div', { className: 'wb-search-snippet' }, highlightText(item.snippet, result.query))),
+                    );
+                  }),
+                ),
+            )
             : null,
 
           h(
@@ -678,6 +839,28 @@ window.__ModuleLoader__.load({
 .wb-btn:disabled { opacity: .5; cursor: default; }
 .wb-msg { font-size: 12px; line-height: 1.6; }
 .wb-msg.err { color: #d05555; }
+.wb-search { display: flex; align-items: center; gap: 8px; padding: 10px 24px; flex-wrap: wrap;
+             border-bottom: 1px solid var(--dsh-color-border, rgba(128,128,128,.16)); }
+.wb-search-input { flex: 1 1 260px; min-width: 0; box-sizing: border-box; padding: 7px 10px; font: inherit; font-size: 13px;
+                   color: inherit; background: transparent; border: 1px solid var(--dsh-color-border, rgba(128,128,128,.32));
+                   border-radius: 8px; outline: none; }
+.wb-search-input:focus { border-color: var(--dsh-color-focus, #4c8dff); }
+.wb-search-btn { padding: 7px 14px; font: inherit; font-size: 12px; cursor: pointer; color: inherit;
+                 background: transparent; border: 1px solid var(--dsh-color-border, rgba(128,128,128,.32));
+                 border-radius: 8px; }
+.wb-search-btn:hover:not(:disabled) { background: rgba(128,128,128,.1); }
+.wb-search-btn:disabled { opacity: .45; cursor: default; }
+.wb-search-btn.ghost { opacity: .6; }
+.wb-search-results { grid-column: 1 / -1; border: 1px solid var(--dsh-color-border, rgba(128,128,128,.24));
+                     border-radius: 12px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+                     max-height: 420px; }
+.wb-search-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; opacity: .72; flex-wrap: wrap; }
+.wb-search-meta .wb-spacer { margin-left: auto; }
+.wb-search-meta .wb-btn { padding: 4px 10px; font-size: 12px; }
+.wb-search-results .wb-list { overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.wb-search-at { font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums; }
+.wb-search-snippet { margin-top: 4px; font-size: 12px; line-height: 1.55; opacity: .82; word-break: break-word; }
+.wb-mark { background: rgba(255, 200, 60, .38); color: inherit; border-radius: 2px; padding: 0 1px; }
 .wb-foot { order: 6; grid-column: 1 / -1; margin: 4px 0 0; font-size: 11px; opacity: .45; }
 `;
 
