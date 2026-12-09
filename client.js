@@ -501,6 +501,31 @@ window.__ModuleLoader__.load({
         }
         return null;
       };
+      // 诊断：把跳转当口的 DOM 特征回传宿主写日志（本机日志文件），桌面上没法直接看渲染进程。
+      const domFacts = () => {
+        const content = document.querySelector('[data-conversation-content]');
+        const scroll = document.querySelector('[data-conversation-scroll]');
+        const nodes = content ? Array.from(content.querySelectorAll('[data-chat-turn]')) : [];
+        return {
+          hasContent: content !== null,
+          turnCount: nodes.length,
+          keyCount: content ? content.querySelectorAll('[data-chat-node-key]').length : 0,
+          kinds: nodes.slice(0, 12).map((el) => `${el.getAttribute('data-chat-turn')}:${el.getAttribute('data-chat-flow-kind')}`),
+          scrollTop: scroll ? scroll.scrollTop : null,
+          scrollHeight: scroll ? scroll.scrollHeight : null,
+        };
+      };
+      const reportDiag = (payload) => {
+        try {
+          fetch('/api/dsh-workboard/diag', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ turn: locate && locate.turn, role: locate && locate.role, needle: needle.slice(0, 80), ...payload, dom: domFacts() }),
+          }).catch(() => {});
+        } catch {
+          /* 诊断失败不影响跳转 */
+        }
+      };
       let attempts = 0;
       let loads = 0;
       let switches = 0;
@@ -518,6 +543,15 @@ window.__ModuleLoader__.load({
           const hit = findByCallId(content) || findByAnchor(content) || findBlock(content) || findText(content);
           if (hit) {
             reveal(hit);
+            reportDiag({
+              event: 'hit',
+              attempts,
+              hitTag: String(hit.tagName || ''),
+              hitKind: hit.getAttribute('data-chat-flow-kind'),
+              hitTurn: hit.getAttribute('data-chat-turn'),
+              hitText: String(hit.textContent || '').slice(0, 120),
+            });
+            setTimeout(() => reportDiag({ event: 'settled' }), 1500);
             return;
           }
           // 长会话按页加载更早的轮次：滚到顶部触发加载，找到即止。
@@ -529,8 +563,12 @@ window.__ModuleLoader__.load({
             return;
           }
         }
-        // 命中失败时拉长间隔，避免大 DOM 上连续全量遍历。
-        if (attempts < 20) setTimeout(tick, attempts < 8 ? 80 : 250);
+        // 命中失败时拉长间隔，避免大 DOM 上连续全量遍历；完全没找到时上报一次。
+        if (attempts < 20) {
+          setTimeout(tick, attempts < 8 ? 80 : 250);
+        } else {
+          reportDiag({ event: 'miss', attempts, loads });
+        }
       };
       setTimeout(tick, 150);
     }
