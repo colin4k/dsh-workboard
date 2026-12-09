@@ -330,7 +330,7 @@ window.__ModuleLoader__.load({
      * 工具卡片（data-chat-call-id），找不到再退回按文本匹配。
      * 找到就平滑滚到视野中央并描边 4 秒；找不到就静默放弃，跳转本身不受影响。
      */
-    function locateInConversation(locate) {
+    function locateInConversation(locate, previousRoot = null) {
       const callId = locate && typeof locate.callId === 'string' ? locate.callId : '';
       const rawNeedle = String((locate && locate.text) || '').replace(/…/g, '').trim();
       const needle = rawNeedle.slice(0, 120);
@@ -338,20 +338,16 @@ window.__ModuleLoader__.load({
       const turn = locate && Number.isInteger(locate.turn) ? locate.turn : null;
       if (!callId && !needle) return;
       const squeeze = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-      // 匹配词多级回退：完整片段 → 前 40 字 → 搜索词本身。
+      // 匹配档位：完整片段 → 120 字片段 → 前 40 字 → 搜索词（至少 6 字）。
       // 日志里存的是 markdown 原文，DOM 里是渲染后的文本（粗体记号、空白折叠都可能不同），
-      // 所以比较时两边都折叠空白，再逐级放宽。
-      const candidates = [];
-      for (const value of [needle, rawNeedle.slice(0, 40), keyword]) {
-        const next = squeeze(value);
-        if (next !== '' && !candidates.includes(next)) candidates.push(next);
-      }
-      const matches = (text) => {
-        const plain = squeeze(text);
-        return candidates.some((candidate) => plain.includes(candidate));
-      };
-      /** 块级匹配：按消息节点整体比较，容忍消息内部被拆成多个文本节点。 */
+      // 所以比较时两边都折叠空白，再逐级放宽；档位只用于「找到更可信的块」，不用于放宽到任意短节点。
+      /**
+       * 块级匹配：按消息节点整体比较，容忍消息内部被拆成多个文本节点。
+       * 分档优先，同一档内取最短块——避免短卡片仅凭一个搜索词就被选中而滚到别处。
+       */
       const findBlock = (root) => {
+        const tiers = [squeeze(rawNeedle), squeeze(needle), squeeze(rawNeedle.slice(0, 40)), squeeze(keyword)]
+          .filter((tier, index, list) => tier.length >= (index === 3 ? 6 : 2) && list.indexOf(tier) === index);
         const scopes = [];
         if (turn !== null) {
           try {
@@ -362,17 +358,23 @@ window.__ModuleLoader__.load({
         }
         scopes.push(root);
         for (const scope of scopes) {
-          let best = null;
-          let bestLength = Infinity;
-          for (const el of scope.querySelectorAll('[data-chat-node-key]')) {
-            if (isSkipped(el) || !matches(el.textContent)) continue;
-            const length = (el.textContent || '').length;
-            if (length < bestLength) {
-              best = el;
-              bestLength = length;
+          // turn 范围本身就是消息节点（外层 div 同时带 data-chat-turn 和 data-chat-node-key），
+          // querySelectorAll 不含自身，所以显式把 scope 并入候选。
+          const blocks = [scope, ...scope.querySelectorAll('[data-chat-node-key]')]
+            .filter((el) => el.matches('[data-chat-node-key]') && !isSkipped(el));
+          for (const tier of tiers) {
+            let best = null;
+            let bestLength = Infinity;
+            for (const el of blocks) {
+              if (!squeeze(el.textContent).includes(tier)) continue;
+              const length = (el.textContent || '').length;
+              if (length < bestLength) {
+                best = el;
+                bestLength = length;
+              }
             }
+            if (best !== null) return best;
           }
-          if (best !== null) return best;
         }
         return null;
       };
@@ -381,7 +383,8 @@ window.__ModuleLoader__.load({
        * 命中词跨文本节点（富文本分段）包不住时返回 false，由调用方退回整块滚动。
        */
       const highlight = (el) => {
-        const word = [keyword, needle, rawNeedle.slice(0, 40)].find(
+        // 完整片段优先，搜索词只作最后兜底：否则高亮总落在关键词上，而不是命中的那句话。
+        const word = [needle, rawNeedle.slice(0, 40), keyword].find(
           (value) => value !== '' && (el.textContent || '').includes(value),
         );
         if (!word) return false;
@@ -462,20 +465,32 @@ window.__ModuleLoader__.load({
       };
       const findText = (root) => {
         // 最后兜底：单个文本节点里就含命中片段（消息块没有 data-chat-node-key 的视图）。
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-          if (!matches(node.nodeValue || '')) continue;
-          const parent = node.parentElement;
-          if (!isSkipped(parent)) return parent;
+        // 同样按档位由强到弱，避免搜索词把任意小节点当成命中。
+        const tiers = [squeeze(rawNeedle), squeeze(needle), squeeze(rawNeedle.slice(0, 40)), squeeze(keyword)]
+          .filter((tier, index, list) => tier.length >= (index === 3 ? 6 : 2) && list.indexOf(tier) === index);
+        for (const tier of tiers) {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            if (!squeeze(node.nodeValue).includes(tier)) continue;
+            const parent = node.parentElement;
+            if (!isSkipped(parent)) return parent;
+          }
         }
         return null;
       };
       let attempts = 0;
       let loads = 0;
+      let switches = 0;
       const tick = () => {
         attempts += 1;
         const content = document.querySelector('[data-conversation-content]');
         if (content) {
+          // openSession 后旧会话的 DOM 还在：先等它换成新根再找，避免在旧会话里命中和滚动。
+          if (previousRoot !== null && content === previousRoot && switches < 6) {
+            switches += 1;
+            setTimeout(tick, 100);
+            return;
+          }
           // 先按 callId 精确命中宿主渲染的工具卡片，再按消息块匹配，最后退回单文本节点。
           const hit = findByCallId(content) || findBlock(content) || findText(content);
           if (hit) {
@@ -504,8 +519,11 @@ window.__ModuleLoader__.load({
         try {
           const ui = props.getWorkspace ? props.getWorkspace() : null;
           if (ui && typeof ui.openSession === 'function') {
+            const previousRoot = typeof document === 'undefined'
+              ? null
+              : document.querySelector('[data-conversation-content]');
             ui.openSession(sessionId);
-            if (locate) locateInConversation(locate);
+            if (locate) locateInConversation(locate, previousRoot);
           }
         } catch {
           /* 已归档或已删除的会话打不开，保持面板不动。 */
