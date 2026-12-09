@@ -246,18 +246,102 @@ window.__ModuleLoader__.load({
       completed: 'statusCompleted',
     };
 
+    /**
+     * 会话里按文本定位并高亮：宿主没有「跳到某条消息」的接口，只能尽力而为。
+     * 找到就平滑滚到视野中央并描边 4 秒；找不到就静默放弃，跳转本身不受影响。
+     */
+    function locateInConversation(text) {
+      const needle = String(text || '').trim().slice(0, 120);
+      if (!needle) return;
+      const reveal = (el) => {
+        try {
+          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          const previous = el.style.outline;
+          el.style.outline = '2px solid #f0a020';
+          el.style.outlineOffset = '2px';
+          el.style.borderRadius = '6px';
+          setTimeout(() => {
+            el.style.outline = previous;
+            el.style.outlineOffset = '';
+            el.style.borderRadius = '';
+          }, 4000);
+        } catch {
+          /* 目标已卸载，跳过高亮。 */
+        }
+      };
+      const isSkipped = (el) => !el || el.closest('style, script, textarea, input') !== null;
+      const find = (root) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          if (!(node.nodeValue || '').includes(needle)) continue;
+          const parent = node.parentElement;
+          if (!isSkipped(parent)) return parent;
+        }
+        // 跨节点渲染（富文本分段）时退到最内层叶子块。
+        let fallback = null;
+        for (const el of root.querySelectorAll('div, p, li, pre, code, span')) {
+          if (el.children.length > 0 || isSkipped(el)) continue;
+          if ((el.textContent || '').includes(needle)) fallback = el;
+        }
+        return fallback;
+      };
+      let attempts = 0;
+      let loads = 0;
+      const tick = () => {
+        attempts += 1;
+        const content = document.querySelector('[data-conversation-content]');
+        if (content) {
+          const hit = find(content);
+          if (hit) {
+            reveal(hit);
+            return;
+          }
+          const scroll = document.querySelector('[data-conversation-scroll]');
+          if (scroll && loads < 3) {
+            loads += 1;
+            scroll.scrollTop = 0;
+            setTimeout(tick, 500);
+            return;
+          }
+        }
+        // 命中失败时拉长间隔，避免大 DOM 上连续全量遍历。
+        if (attempts < 20) setTimeout(tick, attempts < 8 ? 80 : 250);
+      };
+      setTimeout(tick, 150);
+    }
+
     function WorkboardPanel(props) {
       const t = useBoundT(props.t);
       // 条目跳回会话：uiWorkspace.openSession 是宿主的同步导航接口。
-      const openSession = (sessionId) => {
+      // 带文本时在会话里尽力定位到对应片段（宿主没有逐条消息的定位 API）。
+      const openSession = (sessionId, locateText) => {
         if (!sessionId) return;
         try {
           const ui = props.getWorkspace ? props.getWorkspace() : null;
-          if (ui && typeof ui.openSession === 'function') ui.openSession(sessionId);
+          if (ui && typeof ui.openSession === 'function') {
+            ui.openSession(sessionId);
+            if (locateText) locateInConversation(locateText);
+          }
         } catch {
           /* 已归档或已删除的会话打不开，保持面板不动。 */
         }
       };
+      const linkProps = (sessionId, locateText) =>
+        sessionId
+          ? {
+            className: 'clickable',
+            title: t('clickHint'),
+            role: 'button',
+            tabIndex: 0,
+            onClick: () => openSession(sessionId, locateText),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openSession(sessionId, locateText);
+              }
+            },
+          }
+          : {};
       const [data, setData] = React.useState(null);
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
@@ -358,7 +442,7 @@ window.__ModuleLoader__.load({
                 sessions.slice(0, 30).map((session) =>
                   h(
                     'li',
-                    { key: session.id || session.sessionDir },
+                    { key: session.id || session.sessionDir, ...linkProps(session.id) },
                     h(StatusDot, { status: session.status }),
                     h('div', { className: 'wb-session-main' },
                       h('div', { className: 'wb-line' },
@@ -400,22 +484,7 @@ window.__ModuleLoader__.load({
                   todos.slice(0, 60).map((todo, index) =>
                     h(
                       'li',
-                      {
-                        key: `${todo.sessionId}-${index}`,
-                        className: todo.sessionId ? 'clickable' : undefined,
-                        title: todo.sessionId ? t('clickHint') : undefined,
-                        role: todo.sessionId ? 'button' : undefined,
-                        tabIndex: todo.sessionId ? 0 : undefined,
-                        onClick: todo.sessionId ? () => openSession(todo.sessionId) : undefined,
-                        onKeyDown: todo.sessionId
-                          ? (event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              openSession(todo.sessionId);
-                            }
-                          }
-                          : undefined,
-                      },
+                      { key: `${todo.sessionId}-${index}`, ...linkProps(todo.sessionId, todo.content) },
                       h(StatusDot, { status: todo.status === 'completed' ? 'idle' : todo.status === 'in_progress' ? 'running' : 'todo' }),
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' + (todo.status === 'completed' ? ' wb-done' : '') },
@@ -441,7 +510,7 @@ window.__ModuleLoader__.load({
                   goals.slice(0, 12).map((goal, index) =>
                     h(
                       'li',
-                      { key: `${goal.sessionId}-${index}` },
+                      { key: `${goal.sessionId}-${index}`, ...linkProps(goal.sessionId) },
                       h(StatusDot, { status: goal.status === 'active' ? 'running' : 'idle' }),
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' }, h('span', null, goal.objective)),
@@ -494,22 +563,7 @@ window.__ModuleLoader__.load({
                 schedules.map((schedule, index) =>
                   h(
                     'li',
-                    {
-                      key: schedule.id || index,
-                      className: schedule.sessionId ? 'clickable' : undefined,
-                      title: schedule.sessionId ? t('clickHint') : undefined,
-                      role: schedule.sessionId ? 'button' : undefined,
-                      tabIndex: schedule.sessionId ? 0 : undefined,
-                      onClick: schedule.sessionId ? () => openSession(schedule.sessionId) : undefined,
-                      onKeyDown: schedule.sessionId
-                        ? (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            openSession(schedule.sessionId);
-                          }
-                        }
-                        : undefined,
-                    },
+                    { key: schedule.id || index, ...linkProps(schedule.sessionId) },
                     h(StatusDot, { status: schedule.active ? 'running' : 'idle' }),
                     h('div', { className: 'wb-session-main' },
                       h('div', { className: 'wb-line' }, h('span', null, schedule.title)),
