@@ -11,10 +11,10 @@ DSH 工作总览：一页只读面板，汇总所有会话的最近活动、待�
 
 ```bash
 curl -s -H 'Host: 127.0.0.1:53240' http://127.0.0.1:53240/api/dsh-workboard/overview \
-  | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('build'), len(d['sessions']), len(d['todos']))"
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d['sessions']), len(d['todos']), len(d['schedules']))"
 ```
 
-看到 `build = 2026-12-09.1` 即宿主已是新代码。
+能打印出三个非零数字即宿主端正常（端口按实际 `dsh web` 输出替换）。
 
 **回滚**：删掉 `~/.dsh/profiles/desktop/package.json` 里 `dsh.profile.bundles` 的 `@local/dsh-workboard` 一项，再重启。
 
