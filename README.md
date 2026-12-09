@@ -51,6 +51,12 @@ client.js         浏览器面板（sidebar.panellist + main 插槽）
 locale/*.json     插件标题/描述（中英）
 ```
 
+## 跳转与返回
+
+- 面板里每条条目都能点回对应会话：会话、目标打开会话；待办跳到写它的工具卡片（`data-chat-call-id`），定时任务跳到绑定的会话。
+- 搜索结果点击后打开会话并定位到命中片段。
+- 会话头部右侧有「返回工作总览」按钮（`conversation.session.header.actions`，`layout.selectPanel` 切回面板），点一下回到面板，之前的搜索结果和页码原样保留。
+
 ## 只读承诺
 
 - 不写会话事件、不改 `todo`/`goal`/`schedule`。

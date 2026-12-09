@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
       searchRoleUser: '我',
       searchRoleAssistant: '助手',
       searchFailed: '搜索失败',
+      backToPanel: '返回工作总览',
     };
 
     const en = {
@@ -137,9 +138,12 @@ window.__ModuleLoader__.load({
       searchRoleUser: 'Me',
       searchRoleAssistant: 'Assistant',
       searchFailed: 'Search failed',
+      backToPanel: 'Back to work overview',
     };
 
     let localeFace = null;
+    // 跳会话时面板会被卸载；搜索结果留在这里，返回面板时原样恢复。
+    let lastSearch = null;
 
     function useLocaleRevision() {
       const subscribe = React.useCallback(
@@ -266,6 +270,23 @@ window.__ModuleLoader__.load({
     function StatusDot({ status }) {
       const running = status === 'running' || status === 'in_progress' || status === 'active';
       return h('span', { className: 'wb-dot' + (running ? ' on' : ''), 'aria-hidden': true });
+    }
+
+    /** 会话头部右上方的「返回工作总览」按钮：跳回面板，搜索状态由 lastSearch 恢复。 */
+    function WorkboardBackButton(props) {
+      const t = useBoundT(props.t);
+      return h(
+        'button',
+        {
+          className: 'wb-back',
+          type: 'button',
+          title: t('backToPanel'),
+          onClick: () => {
+            if (typeof props.goPanel === 'function') props.goPanel();
+          },
+        },
+        t('backToPanel'),
+      );
     }
 
     function WorkboardIcon({ size }) {
@@ -429,14 +450,15 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [reload, setReload] = React.useState(0);
       // 全库搜索：文本搜索由宿主侧扫描全部会话文件，结果按 50 条分页。
-      const [queryText, setQueryText] = React.useState('');
+      const [queryText, setQueryText] = React.useState(lastSearch ? lastSearch.query : '');
       const [searching, setSearching] = React.useState(false);
-      const [result, setResult] = React.useState(null);
+      const [result, setResult] = React.useState(lastSearch ? lastSearch.result : null);
       const [searchError, setSearchError] = React.useState('');
 
       const runSearch = (raw, offset) => {
         const text = String(raw || '').trim();
         if (text === '') {
+          lastSearch = null;
           setResult(null);
           return;
         }
@@ -444,7 +466,10 @@ window.__ModuleLoader__.load({
         setSearching(true);
         setSearchError('');
         request('/search', { q: text, offset: offset || 0 })
-          .then((next) => setResult(next))
+          .then((next) => {
+            lastSearch = { query: text, result: next };
+            setResult(next);
+          })
           .catch((err) => {
             setSearchError(`${t('searchFailed')}：${(err && err.message) || err}`);
             setResult(null);
@@ -861,6 +886,8 @@ window.__ModuleLoader__.load({
 .wb-search-at { font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums; }
 .wb-search-snippet { margin-top: 4px; font-size: 12px; line-height: 1.55; opacity: .82; word-break: break-word; }
 .wb-mark { background: rgba(255, 200, 60, .38); color: inherit; border-radius: 2px; padding: 0 1px; }
+.wb-back { flex: 0 0 auto; border: 1px solid var(--dsh-color-border, rgba(128,128,128,.3)); background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1.4; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.wb-back:hover { opacity: .78; }
 .wb-foot { order: 6; grid-column: 1 / -1; margin: 4px 0 0; font-size: 11px; opacity: .45; }
 `;
 
@@ -914,6 +941,25 @@ window.__ModuleLoader__.load({
               stopIcon();
             };
           }),
+        );
+
+        // 会话头部：提供「返回工作总览」按钮，切回中央面板用 layout.selectPanel。
+        ctx.slots.inject('conversation.session.header.actions', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.session.header.actions',
+              id: 'workboard-back',
+              order: 80,
+              locale: NS,
+              inject: () => ({
+                goPanel: () => {
+                  const layout = ctx.get('layout');
+                  if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(PANEL_ID);
+                },
+              }),
+            },
+            WorkboardBackButton,
+          ),
         );
       },
     };

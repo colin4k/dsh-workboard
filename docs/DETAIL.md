@@ -34,6 +34,7 @@
 - 待办、目标、任务来自日志里的**最近一次**记录，历史版本不保留。
 - 定时任务的「下次触发」只展示规则文本，不展开日历计算。
 - 会话正文不进入总览面板，只展示标题、计数、待办条目和工具名统计；搜索时按需返回命中片段。
+- 跳转与返回：条目点击走 `uiWorkspace.openSession`；会话头部经 `conversation.session.header.actions` 注册「返回工作总览」按钮，点击用 `layout.selectPanel('workboard')` 切回面板。面板卸载（跳会话）时搜索结果保存在 client.js 模块级 `lastSearch`，面板重新挂载时恢复查询词与当前页。
 
 ## 性能
 
