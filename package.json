@@ -1,9 +1,8 @@
 {
   "name": "@local/dsh-workboard",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "private": true,
   "description": "Read-only overview of every DSH session, todo, goal, background job and schedule.",
-  "type": "module",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -45,5 +44,6 @@
     "dashboard",
     "workboard",
     "session"
-  ]
+  ],
+  "type": "module"
 }

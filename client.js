@@ -341,6 +341,29 @@ window.__ModuleLoader__.load({
       // 匹配档位：完整片段 → 120 字片段 → 前 40 字 → 搜索词（至少 6 字）。
       // 日志里存的是 markdown 原文，DOM 里是渲染后的文本（粗体记号、空白折叠都可能不同），
       // 所以比较时两边都折叠空白，再逐级放宽；档位只用于「找到更可信的块」，不用于放宽到任意短节点。
+      // 段落锚点：搜索时记录了命中消息的 turn / 角色，跳转直接按 (turn, 角色) 找消息块。
+      // 同一轮里用户消息、回复各至多一条（插入消息除外），比全文模糊匹配可靠得多。
+      const anchorKind = (role) => {
+        if (role === 'user') return ['user', 'steering'];
+        if (role === 'assistant') return ['assistant-step'];
+        return [];
+      };
+      const findByAnchor = (root) => {
+        if (turn === null) return null;
+        const kinds = anchorKind(locate && locate.role);
+        if (kinds.length === 0) return null;
+        let nodes = [];
+        try {
+          nodes = Array.from(root.querySelectorAll(`[data-chat-turn="${turn}"]`));
+        } catch {
+          return null;
+        }
+        const matched = nodes.filter((el) => kinds.includes(el.getAttribute('data-chat-flow-kind')) && !isSkipped(el));
+        if (matched.length === 0) return null;
+        // 优先选正文里真的包含完整片段的块；都不含时取第一条（同轮同角色通常唯一）。
+        const best = matched.find((el) => squeeze(el.textContent).includes(squeeze(rawNeedle)));
+        return best || matched[0];
+      };
       /**
        * 块级匹配：按消息节点整体比较，容忍消息内部被拆成多个文本节点。
        * 分档优先，同一档内取最短块——避免短卡片仅凭一个搜索词就被选中而滚到别处。
@@ -491,8 +514,8 @@ window.__ModuleLoader__.load({
             setTimeout(tick, 100);
             return;
           }
-          // 先按 callId 精确命中宿主渲染的工具卡片，再按消息块匹配，最后退回单文本节点。
-          const hit = findByCallId(content) || findBlock(content) || findText(content);
+          // 先按 callId 精确命中宿主渲染的工具卡片，再按段落锚点定位消息块，最后退回文本匹配。
+          const hit = findByCallId(content) || findByAnchor(content) || findBlock(content) || findText(content);
           if (hit) {
             reveal(hit);
             return;
@@ -719,7 +742,16 @@ window.__ModuleLoader__.load({
                       'li',
                       {
                         key: `${item.sessionId}-${item.at || index}-${index}`,
-                        ...linkProps(item.sessionId, { text: snippetText, turn: item.turn, keyword: result.query }),
+                        // 锚点：turn + 角色定位消息块，seq/pos 作为次级依据，keyword 只用于高亮兜底。
+                        ...linkProps(item.sessionId, {
+                          text: snippetText,
+                          turn: item.turn,
+                          role: item.role,
+                          seq: item.seq,
+                          pos: item.pos,
+                          textLen: item.textLen,
+                          keyword: result.query,
+                        }),
                       },
                       h('div', { className: 'wb-session-main' },
                         h('div', { className: 'wb-line' },
