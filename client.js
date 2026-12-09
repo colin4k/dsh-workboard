@@ -556,6 +556,15 @@ window.__ModuleLoader__.load({
           const hit = exact || fallback;
           if (hit) {
             reveal(hit);
+            // 会话分页在跳转后还会继续向上加载更早历史，插入的内容把目标整块往下推，
+            // 一次 scrollIntoView 之后视口就停在别处。这里在几秒内反复把目标粘回视口中心。
+            const stuckAt = Date.now();
+            const keepInView = () => {
+              if (!hit.isConnected) return;
+              hit.scrollIntoView({ block: 'center', behavior: 'instant' });
+              if (Date.now() - stuckAt < 5000) setTimeout(keepInView, 400);
+            };
+            setTimeout(keepInView, 250);
             reportDiag({
               event: 'hit',
               attempts,
