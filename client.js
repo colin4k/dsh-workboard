@@ -553,6 +553,11 @@ window.__ModuleLoader__.load({
       let attempts = 0;
       let loads = 0;
       let switches = 0;
+      // 分页加载不设次数上限：只要滚到顶部还能加载出新内容就继续，直到目标轮次出现。
+      // 连续两次高度没变说明已经是最早一页，此时才停。
+      let stalled = 0;
+      let lastHeight = -1;
+      let waits = 0;
       const tick = () => {
         attempts += 1;
         const content = document.querySelector('[data-conversation-content]');
@@ -566,7 +571,7 @@ window.__ModuleLoader__.load({
           // 先按 callId 精确命中宿主渲染的工具卡片，再按段落锚点定位消息块，最后退回文本匹配。
           // 目标轮次还没加载时，只认 callId / 锚点两种精确命中；文本兜底会命中引用过同一句话的别的消息。
           const exact = findByCallId(content) || findByAnchor(content);
-          const fallback = turnLoaded(content) || loads >= 8 ? findBlock(content) || findText(content) : null;
+          const fallback = turnLoaded(content) || stalled >= 2 ? findBlock(content) || findText(content) : null;
           const hit = exact || fallback;
           if (hit) {
             reveal(hit);
@@ -590,22 +595,37 @@ window.__ModuleLoader__.load({
             setTimeout(() => reportDiag({ event: 'settled' }), 1500);
             return;
           }
-          // 长会话按页加载更早的轮次：滚到顶部触发加载，找到即止。
+          // 长会话按页加载更早的轮次：滚到顶部触发加载，不设上限，直到目标轮次出现。
           const scroll = document.querySelector('[data-conversation-scroll]');
-          if (scroll && loads < 8) {
-            loads += 1;
-            scroll.scrollTo({ top: 0, behavior: 'instant' });
-            reportDiag({ event: 'load', loads, loadedNow: turnLoaded(content) });
-            setTimeout(tick, 700);
+          if (scroll) {
+            const height = scroll.scrollHeight;
+            if (loads > 0 && height === lastHeight) stalled += 1;
+            else stalled = 0;
+            lastHeight = height;
+            if (stalled < 2) {
+              loads += 1;
+              scroll.scrollTo({ top: 0, behavior: 'instant' });
+              reportDiag({ event: 'load', loads, loadedNow: turnLoaded(content), height, stalled });
+              setTimeout(tick, 700);
+              return;
+            }
+            // 已经是最早一页仍没有目标轮次：再试一次文本兜底（日志文本与 DOM 渲染可能有出入）。
+            const late = findBlock(content) || findText(content);
+            if (late) {
+              reveal(late);
+              reportDiag({ event: 'hit-late', attempts, loads, hitTurn: late.getAttribute('data-chat-turn') });
+              return;
+            }
+          }
+        } else {
+          // 会话还没渲染出来：最多等 30 秒（75 × 400ms）。
+          waits += 1;
+          if (waits < 75) {
+            setTimeout(tick, 400);
             return;
           }
         }
-        // 命中失败时拉长间隔，避免大 DOM 上连续全量遍历；完全没找到时上报一次。
-        if (attempts < 20) {
-          setTimeout(tick, attempts < 8 ? 80 : 250);
-        } else {
-          reportDiag({ event: 'miss', attempts, loads });
-        }
+        reportDiag({ event: 'miss', attempts, loads, stalled });
       };
       setTimeout(tick, 150);
     }
