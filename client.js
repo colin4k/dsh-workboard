@@ -526,6 +526,16 @@ window.__ModuleLoader__.load({
           /* 诊断失败不影响跳转 */
         }
       };
+      // 目标轮次是否已经加载进 DOM：没加载时不能接受文本兜底命中，
+      // 否则会先命中已加载的相似消息（例如引用过同一句话的另一条提问）就停住。
+      const turnLoaded = (root) => {
+        if (turn === null) return true;
+        try {
+          return root.querySelector(`[data-chat-turn="${turn}"]`) !== null;
+        } catch {
+          return true;
+        }
+      };
       let attempts = 0;
       let loads = 0;
       let switches = 0;
@@ -540,7 +550,10 @@ window.__ModuleLoader__.load({
             return;
           }
           // 先按 callId 精确命中宿主渲染的工具卡片，再按段落锚点定位消息块，最后退回文本匹配。
-          const hit = findByCallId(content) || findByAnchor(content) || findBlock(content) || findText(content);
+          // 目标轮次还没加载时，只认 callId / 锚点两种精确命中；文本兜底会命中引用过同一句话的别的消息。
+          const exact = findByCallId(content) || findByAnchor(content);
+          const fallback = turnLoaded(content) || loads >= 8 ? findBlock(content) || findText(content) : null;
+          const hit = exact || fallback;
           if (hit) {
             reveal(hit);
             reportDiag({
@@ -559,6 +572,7 @@ window.__ModuleLoader__.load({
           if (scroll && loads < 8) {
             loads += 1;
             scroll.scrollTo({ top: 0, behavior: 'instant' });
+            reportDiag({ event: 'load', loads, loadedNow: turnLoaded(content) });
             setTimeout(tick, 700);
             return;
           }
